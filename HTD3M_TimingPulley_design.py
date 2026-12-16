@@ -89,7 +89,7 @@ HUB_WALL_MIN = 4.2                 # Minimum radial wall around bore for 2x M3 s
 FLANGE_THICK = 2.2                 # Base flange thickness (mm)
 FLANGE_ID_SMALL_BORE = 11.0        # Flange ID for shaft bores <= 8.0 mm
 FLANGE_ID_10MM_BORE = 12.5         # Flange ID for 10.0 mm bore (SFU1604/5 screw ends)
-FLANGE_FIT_CLEARANCE = 0.15        # Radial clearance between boss OD and flange ID
+FLANGE_FIT_CLEARANCE = -0.02        # Radial clearance between boss OD and flange ID
 FLANGE_LIP_OVERHANG = 2.2          # Radial overhang past pulley OD to retain belt
 EDGE_RADIUS = 0.60                 # Small edge radius to break sharp edges (mm)
 
