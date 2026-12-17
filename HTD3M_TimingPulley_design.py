@@ -1,3 +1,4 @@
+  
 # ==============================================================================
 # MIT License
 #
@@ -21,31 +22,40 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 # ==============================================================================
+# Project : HTD-3M-Timing-Pulley-Creator-FreeCAD-Python
+# Version : v1.1
+# ==============================================================================
 # DISCLAIMER & DESIGN LIMITATIONS:
 # - Provided as-is for shop prototyping, CNC/motion experiments, and reference.
 #   Verify all fits, clearances, torque loads, and safety guardrails empirically
 #   before putting parts into service.
-# - Practical tooth range: 14T-84T is generally recommended for belt bending
-#   life and PETG wall strength. Very small counts (10T-13T) can yield thin or
-#   negative radial walls between the shaft bore and tooth root circle (for
-#   example, 10T has a ~6.35 mm root diameter, and 12T with an 8.0 mm bore has
-#   only ~0.13 mm radial wall under the roots). For a 10.0 mm bore (SFU1604/5
-#   screw ends), aim for 16T+ (18T-20T+ preferred) so tooth roots clear the
-#   10.0 mm bore cleanly.
-# - Flange ID & boss sizing by shaft bore: Bores <= 8.0 mm use an 11.0 mm ID
-#   flange with a 10.70 mm OD boss (0.15 mm radial fit clearance); a 10.0 mm
-#   bore uses a 12.5 mm ID flange with a 12.20 mm OD boss (1.10 mm radial wall
-#   over the 10.0 mm bore and 0.15 mm radial fit clearance).
-# - Bolted vs. glue transition: With FLANGE_BOLT_CIRCLE_DIA = 17.5 mm and 3x M2
-#   flat-head screws (1.69 mm pilot = 60% thread engagement) and a 1.00 mm
-#   minimum root-to-pilot wall, bolted mode requires at least a 21.19 mm root
-#   diameter (26T+), while smaller tooth counts fall back to the glue-mount boss
-#   for the printable flange.
-# - At 17.5 mm BCD (8.75 mm radius) with a 4.0 mm M2 head (2.0 mm radius), the
-#   inner edge of the countersink sits at radius 6.75 mm (13.50 mm dia), leaving
-#   1.25 mm radial meat inside an 11.0 mm flange ID (5.50 mm radius) and
-#   0.50 mm radial meat inside a 12.5 mm flange ID (6.25 mm radius). Adjust
-#   FLANGE_BOLT_CIRCLE_DIA or print clearances to suit your filament and nozzle.
+# - Small tooth count guard: Practical range is typically 14T-92T, and the
+#   script aborts with an error message whenever the radial wall between the
+#   tooth root circle and shaft bore is under MIN_SAFE_ROOT_TO_BORE_WALL_MM
+#   (1.00 mm). Minimum teeth for >= 1.00 mm root-to-bore wall:
+#     * 5.0 mm bore  -> 11T+   | 10.0 mm bore      -> 16T+
+#     * 6.0 mm bore  -> 12T+   | 12.0–12.7 mm    -> 19T+
+#     * 6.35 mm bore -> 13T+   | 14.0 mm bore      -> 21T+
+#     * 8.0 mm bore  -> 14T+
+# - D-shaft bore option: Set D_SHAFT_BORE = True (or choose D-Shaft in the
+#   prompt) to cut a flat chord at D_SHAFT_FLAT_DIST from the shaft axis on
+#   D_SHAFT_FLAT_SIDE ("+x", "-x", "+y", "-y"). D_SHAFT_FLAT_DIST must be
+#   strictly less than bore_dia / 2.
+# - Hub Allen set screws: Single M3 Allen pilot hole (2.61 mm, 60% thread
+#   engagement) centered on the D-flat when using a D-shaft bore; dual M3
+#   Allen pilot holes (90 deg apart) when using a round bore.
+# - Bore-scaled outside-flange boss & flange ID:
+#     * <= 6.35 mm bore: 10.5 mm flange ID / 10.40 mm boss OD
+#     * 8.0 mm bore:     12.0 mm flange ID / 11.90 mm boss OD
+#     * 9.525-10.0 mm:   14.0 mm flange ID / 13.90 mm boss OD
+#     * 12.0 mm bore:    16.0 mm flange ID / 15.90 mm boss OD
+#     * 12.7 mm bore:    15.5 mm flange ID / 15.40 mm boss OD
+#     * 14.0 mm bore:    18.5 mm flange ID / 18.40 mm boss OD
+# - Midpoint 3x M2 bolt circle: Positioned at the midpoint between the flange
+#   bore radius and the allowable tooth-root radius (inside MIN_ROOT_WALL_MM),
+#   requiring at least MIN_BOLT_RADIAL_SPAN_MM (4.50 mm) so the 4.0 mm M2
+#   flat-head countersinks clear both the bore/boss and tooth roots, and
+#   falling back to glue-mount boss mode when radial span is too tight.
 # ==============================================================================
 
 import math
@@ -68,45 +78,57 @@ PLD = 0.76                         # HTD 3M pitch line differential: OD = PD - 0
 TOOTH_DEPTH = 1.22                 # HTD 3M groove depth below OD (mm)
 TOOTH_GROOVE_W = 1.98              # Nominal groove width at pitch line (mm)
 
-BORE_OPTIONS = [5.0, 6.0, 6.35, 8.0, 10.0]
+BORE_OPTIONS = [5.0, 6.0, 6.35, 8.0, 9.525, 10.0, 12.0, 12.7, 14.0]
 BELT_WIDTH_OPTIONS = [6.0, 9.0, 10.0, 12.0, 15.0, 20.0, 25.0]
+BORE_STYLE_OPTIONS = [False, True] # False = Round bore, True = D-shaft bore
 MIN_TEETH = 10
-MAX_TEETH = 84
+MAX_TEETH = 92
 
 INTERACTIVE_DIALOGS = True         # Prompt via Qt dialog (GUI) or numbered console prompt
 PRINT_ORIENTATION = True           # Flip parts so print-bed faces sit flat on Z = 0
 
-DEFAULT_TEETH = 26
-MIN_SAFE_ROOT_TO_BORE_WALL_MM = 1.0  # Warn below 1.0 mm; error & abort at <= 0.0 mm
-DEFAULT_BORE = 8.0
+DEFAULT_TEETH = 23
+MIN_SAFE_ROOT_TO_BORE_WALL_MM = 1.0  # Abort if radial wall between tooth root and bore < 1.0 mm
+DEFAULT_BORE = 14.0
 DEFAULT_BELT_WIDTH = 15.0
+DEFAULT_D_SHAFT = True
+
+# D-shaft parameters (active when d_shaft is True)
+D_SHAFT_FLAT_DIST = 4.2            # Distance from bore center to D-flat (mm); must be < bore_dia / 2
+D_SHAFT_FLAT_SIDE = "+x"           # "+x", "-x", "+y", or "-y"
 
 BELT_SIDE_CLEARANCE = 1.0          # +1.0 mm clearance per side (+2.0 mm total face width)
 HUB_HEIGHT = 8.5                   # Cylindrical hub barrel height above 45-deg transition (mm)
-HUB_WALL_MIN = 4.2                 # Minimum radial wall around bore for 2x M3 set screws
+HUB_WALL_MIN = 3.8                 # Minimum radial wall around bore for M3 Allen set screws
 
-# Built-in hub flange & single printable flange dimensions (mm)
+# Built-in hub flange & bore-scaled outside-flange boss dimensions (mm)
 FLANGE_THICK = 2.2                 # Base flange thickness (mm)
-FLANGE_ID_SMALL_BORE = 11.0        # Flange ID for shaft bores <= 8.0 mm
-FLANGE_ID_10MM_BORE = 12.5         # Flange ID for 10.0 mm bore (SFU1604/5 screw ends)
-FLANGE_FIT_CLEARANCE = -0.02        # Radial clearance between boss OD and flange ID
+FLANGE_ID_6MM_GROUP = 10.5         # Flange ID for bores <= 6.35 mm
+FLANGE_ID_8MM = 12.0               # Flange ID for 8.0 mm bore
+FLANGE_ID_10MM_GROUP = 14.0        # Flange ID for 9.525-10.0 mm bores
+FLANGE_ID_12MM = 16.0              # Flange ID for 12.0 mm bore
+FLANGE_ID_12_7MM = 15.5            # Flange ID for 12.7 mm (1/2 in) bore
+FLANGE_ID_14MM = 18.5              # Flange ID for 14.0 mm bore
+FLANGE_SLIP_CLEARANCE_DIA = 0.10   # Diametral slip clearance: boss_od = flange_id - 0.10 mm
 FLANGE_LIP_OVERHANG = 2.2          # Radial overhang past pulley OD to retain belt
 EDGE_RADIUS = 0.60                 # Small edge radius to break sharp edges (mm)
 
-# Enlarged bolt circle so M2 flat-head countersinks retain meat inside flange ID
-FLANGE_BOLT_CIRCLE_DIA = 17.5      # 17.5 mm BCD (8.75 mm radius)
+# Bolt circle safety margins
 MIN_ROOT_WALL_MM = 1.0             # At least 1.0 mm radial wall from pulley root circle to pilot hole
+MIN_BOLT_RADIAL_SPAN_MM = 4.5      # Guarantees 4.0 mm M2 head clears both flange ID and root limit
 
 # Extra extension height when bolt circle cannot fit inside tooth roots (glue mode)
 GLUE_LIP_EXTRA_HEIGHT = 2.0        # Extra axial extension beyond flange_thick for glue joint (mm)
 
-# Dual M3 radial set-screws in hub (90 deg apart, self-forming 60% thread pilot)
-SET_SCREW_PILOT_DIA = 2.75         # ~60% thread engagement for M3 x 0.5
+# M3 radial Allen set-screw(s) in hub (self-forming 60% thread pilot)
+M3_NOMINAL = 3.0
+M3_PITCH = 0.50
+THREAD_ENGAGEMENT = 0.60
+SET_SCREW_PILOT_DIA = round(M3_NOMINAL - THREAD_ENGAGEMENT * (1.29904 * M3_PITCH), 2)  # 2.61 mm
 
 # 3x M2 flange attachment holes (60% thread engagement: 2.0 - 0.60 * 1.29904 * 0.40 = 1.69 mm)
 M2_NOMINAL = 2.0
 M2_PITCH = 0.40
-THREAD_ENGAGEMENT = 0.60
 M2_PILOT_DIA = round(M2_NOMINAL - THREAD_ENGAGEMENT * (1.29904 * M2_PITCH), 2)  # 1.69 mm
 M2_CLEARANCE_DIA = 2.20            # Clearance hole in printable flange
 M2_FLATHEAD_HEAD_DIA = 4.0         # M2 flat-head screw head diameter (mm)
@@ -114,13 +136,70 @@ M2_FLATHEAD_DEPTH = 1.20           # 90-deg countersink depth for M2 flat-head s
 
 
 def get_flange_and_boss_dims(bore_dia):
-    """Return (flange_id, boss_od) sized cleanly to the selected shaft bore."""
-    if bore_dia >= 10.0:
-        flange_id = FLANGE_ID_10MM_BORE
+    """Return (flange_id, boss_od) scaled to shaft bore so outside flange rides cleanly."""
+    if bore_dia <= 6.35:
+        flange_id = FLANGE_ID_6MM_GROUP
+    elif bore_dia <= 8.0:
+        flange_id = FLANGE_ID_8MM
+    elif bore_dia <= 10.0:
+        flange_id = FLANGE_ID_10MM_GROUP
+    elif bore_dia <= 12.0:
+        flange_id = FLANGE_ID_12MM
+    elif bore_dia <= 12.7:
+        flange_id = FLANGE_ID_12_7MM
     else:
-        flange_id = FLANGE_ID_SMALL_BORE
-    boss_od = flange_id - 2.0 * FLANGE_FIT_CLEARANCE
+        flange_id = FLANGE_ID_14MM
+    boss_od = flange_id - FLANGE_SLIP_CLEARANCE_DIA
     return flange_id, boss_od
+
+
+def get_d_flat_angle_deg(flat_side):
+    """Return radial angle (deg in XY plane) pointing to the center of the D-flat."""
+    side = (flat_side or "+x").strip().lower()
+    mapping = {
+        "+x": 0.0,
+        "+y": 90.0,
+        "-x": 180.0,
+        "-y": 270.0,
+    }
+    return mapping.get(side, 0.0)
+
+
+def compute_flange_bolt_circle(teeth, flange_id):
+    """
+    Compute 3x M2 bolt circle diameter at the midpoint between the flange bore radius
+    and the allowable tooth-root radius. Returns (bcd_mm, has_axial_holes, r_inner_lim, r_outer_lim).
+    """
+    pd = (teeth * PITCH) / math.pi
+    od = pd - PLD
+    root_dia = od - 2.0 * TOOTH_DEPTH
+    r_root = root_dia * 0.5
+
+    r_inner_lim = flange_id * 0.5
+    r_outer_lim = r_root - MIN_ROOT_WALL_MM - (M2_PILOT_DIA * 0.5)
+    radial_span = r_outer_lim - r_inner_lim
+
+    if radial_span < MIN_BOLT_RADIAL_SPAN_MM:
+        return 0.0, False, r_inner_lim, r_outer_lim
+
+    mid_r = 0.5 * (r_inner_lim + r_outer_lim)
+    return 2.0 * mid_r, True, r_inner_lim, r_outer_lim
+
+
+def abort_with_message(title, msg):
+    """Print an abort error to console and show a modal error dialog in GUI mode."""
+    print(f"  [ABORT] {title}: {msg}")
+    if App.GuiUp:
+        for mod_name in ("PySide", "PySide2", "PySide6"):
+            try:
+                m = __import__(mod_name, fromlist=["QtWidgets"])
+                qt = getattr(m, "QtWidgets", None)
+                if qt is not None:
+                    qt.QMessageBox.critical(None, title, msg)
+                    break
+            except ImportError:
+                continue
+    return None
 
 
 def select_from_list(title, prompt, options, default_value, formatter=str):
@@ -187,6 +266,17 @@ BORE_DIA = select_from_list(
     formatter=lambda b: f"{b:g} mm",
 )
 
+D_SHAFT_BORE = select_from_list(
+    "Shaft Bore Profile",
+    "Select round bore or D-shaft bore:",
+    BORE_STYLE_OPTIONS,
+    DEFAULT_D_SHAFT,
+    formatter=lambda d: (
+        f"D-Shaft (flat dist = {D_SHAFT_FLAT_DIST:g} mm, side = {D_SHAFT_FLAT_SIDE})"
+        if d else "Round Bore"
+    ),
+)
+
 BELT_WIDTH = select_from_list(
     "HTD 3M Belt Width",
     "Select belt width:",
@@ -228,6 +318,32 @@ def flip_z_to_bed(shape, z_min_current, z_max_current):
     return flipped
 
 
+def make_bore_cutter(bore_dia, z_min, z_max, use_d_shaft=False, flat_dist=4.2, flat_side="+x"):
+    """Build a round shaft bore cutter or a D-shaft bore cutter."""
+    r = bore_dia * 0.5
+    h = z_max - z_min
+    cyl = Part.makeCylinder(r, h, App.Vector(0.0, 0.0, z_min))
+    if not use_d_shaft:
+        return cyl
+
+    d_dist = max(-r + 0.15, min(r - 0.15, float(flat_dist)))
+    side = (flat_side or "+x").strip().lower()
+    span = r * 4.0 + 4.0
+
+    if side == "+x":
+        cutter_box = Part.makeBox(span, span, h + 2.0, App.Vector(d_dist, -span * 0.5, z_min - 1.0))
+    elif side == "-x":
+        cutter_box = Part.makeBox(span, span, h + 2.0, App.Vector(d_dist - span, -span * 0.5, z_min - 1.0))
+    elif side == "+y":
+        cutter_box = Part.makeBox(span, span, h + 2.0, App.Vector(-span * 0.5, d_dist, z_min - 1.0))
+    elif side == "-y":
+        cutter_box = Part.makeBox(span, span, h + 2.0, App.Vector(-span * 0.5, d_dist - span, z_min - 1.0))
+    else:
+        cutter_box = Part.makeBox(span, span, h + 2.0, App.Vector(d_dist, -span * 0.5, z_min - 1.0))
+
+    return cyl.cut(cutter_box)
+
+
 def build_htd3m_tooth_cutter(od, face_width):
     """Create a single curvilinear HTD 3M tooth-space cutter along the +X axis."""
     r_outer = od * 0.5
@@ -255,72 +371,52 @@ def build_htd3m_tooth_cutter(od, face_width):
     return cutter
 
 
-def build_htd3m_pulley_and_flange(teeth, bore_dia, belt_width):
+def build_htd3m_pulley_and_flange(teeth, bore_dia, belt_width, use_d_shaft=False):
     pd = (teeth * PITCH) / math.pi
     od = pd - PLD
     root_dia = od - 2.0 * TOOTH_DEPTH
     r_root = root_dia * 0.5
     face_width = belt_width + 2.0 * BELT_SIDE_CLEARANCE
 
-    # Hub OD sized so dual M3 set screws always have adequate wall around bore
+    # Abort early if tooth count is too small for safe radial wall under tooth roots
+    root_to_bore_wall = (root_dia - bore_dia) * 0.5
+    if root_to_bore_wall < MIN_SAFE_ROOT_TO_BORE_WALL_MM:
+        min_viable_t = math.ceil(
+            math.pi * (bore_dia + 2.0 * MIN_SAFE_ROOT_TO_BORE_WALL_MM + PLD + 2.0 * TOOTH_DEPTH) / PITCH
+        )
+        return abort_with_message(
+            "HTD 3M Tooth Count Too Small",
+            f"Aborted {teeth}T HTD 3M pulley with {bore_dia:g} mm bore: root-to-bore radial wall is "
+            f"{root_to_bore_wall:.2f} mm (root_dia={root_dia:.2f} mm), which is below the "
+            f"{MIN_SAFE_ROOT_TO_BORE_WALL_MM:.2f} mm minimum. Select at least {min_viable_t}T for a "
+            f"{bore_dia:g} mm bore or choose a smaller bore.",
+        )
+
+    if use_d_shaft and abs(D_SHAFT_FLAT_DIST) >= (bore_dia * 0.5):
+        return abort_with_message(
+            "Invalid D-Shaft Flat Offset",
+            f"Aborted: D_SHAFT_FLAT_DIST ({D_SHAFT_FLAT_DIST:g} mm) must be strictly less than "
+            f"bore radius ({bore_dia * 0.5:g} mm) for a {bore_dia:g} mm bore.",
+        )
+
+    # Hub OD sized so M3 Allen set screw(s) always have adequate wall around bore
     min_hub_for_setscrew = bore_dia + 2.0 * HUB_WALL_MIN
     hub_od = max(min_hub_for_setscrew, od - 1.0)
     built_in_flange_od = max(od + 2.0 * FLANGE_LIP_OVERHANG, hub_od + 4.0)
 
-    # Check M2 pilot hole outer radius against pulley root radius (>= 1.0 mm wall)
-    bolt_circle_r = FLANGE_BOLT_CIRCLE_DIA * 0.5
-    r_pilot_outer = bolt_circle_r + (M2_PILOT_DIA * 0.5)
-    root_wall_actual = r_root - r_pilot_outer
-    has_axial_holes = root_wall_actual >= MIN_ROOT_WALL_MM
-
     # Flange ID & matching boss OD scaled by shaft bore
     flange_id, boss_od = get_flange_and_boss_dims(bore_dia)
-    inner_head_meat = (bolt_circle_r - M2_FLATHEAD_HEAD_DIA * 0.5) - (flange_id * 0.5)
+
+    # Compute 3x M2 bolt circle at midpoint between flange bore ID and root limit
+    bcd_mm, has_axial_holes, r_inner_lim, r_outer_lim = compute_flange_bolt_circle(teeth, flange_id)
+    bolt_circle_r = bcd_mm * 0.5
+    r_pilot_outer = bolt_circle_r + (M2_PILOT_DIA * 0.5)
+    root_wall_actual = r_root - r_pilot_outer if has_axial_holes else (r_root - r_outer_lim)
+    inner_head_meat = (bolt_circle_r - M2_FLATHEAD_HEAD_DIA * 0.5) - r_inner_lim if has_axial_holes else 0.0
+
     flange_thick = max(FLANGE_THICK, M2_FLATHEAD_DEPTH + 0.8) if has_axial_holes else FLANGE_THICK
     boss_height = flange_thick if has_axial_holes else (flange_thick + GLUE_LIP_EXTRA_HEIGHT)
     z_bot = -boss_height
-
-    # Check radial wall between tooth root circle and shaft bore
-    root_to_bore_wall = (root_dia - bore_dia) * 0.5
-    if root_to_bore_wall <= 0.0:
-        min_viable_t = math.ceil(math.pi * (bore_dia + PLD + 2.0 * TOOTH_DEPTH + 1.0) / PITCH)
-        err_msg = (
-            f"Cannot build {teeth}T HTD 3M pulley with {bore_dia:g} mm bore: tooth root diameter "
-            f"({root_dia:.2f} mm) is <= bore ({bore_dia:g} mm), leaving {root_to_bore_wall:.2f} mm radial "
-            f"wall so grooves cut into/through the bore. Use at least {min_viable_t}T for a {bore_dia:g} mm "
-            f"bore (common with NEMA 23 + SFU1604/5 screw ends), or select a smaller bore."
-        )
-        print(f"  [ERROR] {err_msg}")
-        if App.GuiUp:
-            for mod_name in ("PySide", "PySide2", "PySide6"):
-                try:
-                    m = __import__(mod_name, fromlist=["QtWidgets"])
-                    qt = getattr(m, "QtWidgets", None)
-                    if qt is not None:
-                        qt.QMessageBox.critical(None, "HTD 3M Geometry Error", err_msg)
-                        break
-                except ImportError:
-                    continue
-        return None
-
-    if root_to_bore_wall < MIN_SAFE_ROOT_TO_BORE_WALL_MM:
-        warn_msg = (
-            f"Root-to-bore radial wall is {root_to_bore_wall:.2f} mm (< {MIN_SAFE_ROOT_TO_BORE_WALL_MM:.2f} mm) "
-            f"at {teeth}T with {bore_dia:g} mm bore (root_dia={root_dia:.2f} mm). Thin walls under tooth "
-            f"roots are prone to cracking/delamination under NEMA 23 + SFU1604/5 loads; 16T+ (18T-20T+ preferred) "
-            f"is recommended."
-        )
-        print(f"  [WARNING] {warn_msg}")
-        if App.GuiUp:
-            for mod_name in ("PySide", "PySide2", "PySide6"):
-                try:
-                    m = __import__(mod_name, fromlist=["QtWidgets"])
-                    qt = getattr(m, "QtWidgets", None)
-                    if qt is not None:
-                        qt.QMessageBox.warning(None, "HTD 3M Thin Wall Warning", warn_msg)
-                        break
-                except ImportError:
-                    continue
 
     # Warn if boss wall over bore is thin
     boss_wall = (boss_od - bore_dia) * 0.5
@@ -375,21 +471,35 @@ def build_htd3m_pulley_and_flange(teeth, bore_dia, belt_width):
     boss_solid = Part.makeCylinder(boss_od * 0.5, boss_height, App.Vector(0.0, 0.0, z_bot))
     pulley = pulley.fuse(boss_solid)
 
-    # 6) Through shaft bore
+    # 6) Through shaft bore (round or D-shaft)
     z_top = hub_z0 + HUB_HEIGHT
-    bore_cyl = Part.makeCylinder(bore_dia * 0.5, (z_top - z_bot) + 4.0, App.Vector(0.0, 0.0, z_bot - 2.0))
-    pulley = pulley.cut(bore_cyl)
+    bore_cutter = make_bore_cutter(
+        bore_dia=bore_dia,
+        z_min=z_bot - 2.0,
+        z_max=z_top + 2.0,
+        use_d_shaft=use_d_shaft,
+        flat_dist=D_SHAFT_FLAT_DIST,
+        flat_side=D_SHAFT_FLAT_SIDE,
+    )
+    pulley = pulley.cut(bore_cutter)
 
-    # 7) Two M3 radial set-screw pilot holes in hub (90 deg apart, 60% thread engagement = 2.75 mm)
+    # 7) M3 radial Allen set-screw pilot hole(s) in hub (60% thread engagement = 2.61 mm)
+    #    - D-shaft bore: single set screw centered directly on the D-flat
+    #    - Round bore:   two set screws 90 deg apart
     set_z = hub_z0 + HUB_HEIGHT * 0.5
-    for ang in (0.0, 90.0):
+    if use_d_shaft:
+        set_angles = [get_d_flat_angle_deg(D_SHAFT_FLAT_SIDE)]
+    else:
+        set_angles = [0.0, 90.0]
+
+    for ang in set_angles:
         set_cyl = Part.makeCylinder(SET_SCREW_PILOT_DIA * 0.5, built_in_flange_od * 0.6)
         set_cyl.rotate(App.Vector(0.0, 0.0, 0.0), App.Vector(0.0, 1.0, 0.0), 90.0)
         set_cyl.rotate(App.Vector(0.0, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), ang)
         set_cyl.translate(App.Vector(0.0, 0.0, set_z))
         pulley = pulley.cut(set_cyl)
 
-    # 8) Three axial M2 through-holes (1.69 mm pilot = 60% thread engagement) on bolt circle
+    # 8) Three axial M2 through-holes (1.69 mm pilot = 60% thread engagement) on midpoint bolt circle
     hole_angles_deg = [0.0, 120.0, 240.0]
     if has_axial_holes:
         ax_tools = []
@@ -408,8 +518,8 @@ def build_htd3m_pulley_and_flange(teeth, bore_dia, belt_width):
     else:
         pulley.translate(App.Vector(0.0, 0.0, -z_bot))
 
-    # 9) Single printable flange: bore-matched ID, enlarged BCD, radius on belt-riding side
-    flange_od = max(od + 2.0 * FLANGE_LIP_OVERHANG, FLANGE_BOLT_CIRCLE_DIA + M2_FLATHEAD_HEAD_DIA + 3.0)
+    # 9) Single printable flange: bore-matched ID, midpoint BCD, radius on belt-riding side
+    flange_od = max(od + 2.0 * FLANGE_LIP_OVERHANG, bcd_mm + M2_FLATHEAD_HEAD_DIA + 3.0)
 
     flange = Part.makeCylinder(flange_od * 0.5, flange_thick, App.Vector(0.0, 0.0, 0.0))
     flange = flange.cut(Part.makeCylinder(flange_id * 0.5, flange_thick + 4.0, App.Vector(0.0, 0.0, -2.0)))
@@ -450,12 +560,21 @@ def build_htd3m_pulley_and_flange(teeth, bore_dia, belt_width):
 
     flange.translate(App.Vector(flange_od + 14.0, 0.0, 0.0))
 
-    base_label = f"HTD3M_{teeth}T_B{bore_dia:g}_W{belt_width:g}"
+    bore_tag = f"B{bore_dia:g}D" if use_d_shaft else f"B{bore_dia:g}"
+    base_label = f"HTD3M_{teeth}T_{bore_tag}_W{belt_width:g}"
     p_obj = upsert_feature(doc, "Pulley_HTD3M", pulley, f"{base_label}_Pulley")
     f_obj = upsert_feature(doc, "Flange_Printable", flange, f"{base_label}_Flange_Printable")
 
-    print(f"\nBuilt {base_label} (PRINT_ORIENTATION={PRINT_ORIENTATION}):")
+    print(f"\nBuilt {base_label} (PRINT_ORIENTATION={PRINT_ORIENTATION}, D_SHAFT={use_d_shaft}):")
     print(f"  PD = {pd:.2f} mm | OD = {od:.2f} mm | Min (Root) Dia = {root_dia:.2f} mm | Toothed Face = {face_width:.2f} mm")
+    print(f"  Root-to-Bore Wall = {root_to_bore_wall:.2f} mm | Boss Wall Over Bore = {boss_wall:.2f} mm")
+    if use_d_shaft:
+        print(
+            f"  D-Shaft Bore = {bore_dia:g} mm | Flat Dist From Center = {D_SHAFT_FLAT_DIST:g} mm | "
+            f"Side = {D_SHAFT_FLAT_SIDE} | 1x M3 Allen on Flat ({set_angles[0]:g} deg, pilot = {SET_SCREW_PILOT_DIA:.2f} mm)"
+        )
+    else:
+        print(f"  Round Bore Set Screws: 2x M3 Allen at 0/90 deg (pilot = {SET_SCREW_PILOT_DIA:.2f} mm, 60% thread engagement)")
     print(
         f"  Built-in Hub Flange OD = {built_in_flange_od:.2f} mm | 45-deg Ramp Height = {ramp_h:.2f} mm | "
         f"Hub OD = {hub_od:.2f} mm | Edge Radius = {EDGE_RADIUS:.2f} mm"
@@ -466,20 +585,21 @@ def build_htd3m_pulley_and_flange(teeth, bore_dia, belt_width):
     )
     if has_axial_holes:
         print(
-            f"  Bolted Mode: BCD = {FLANGE_BOLT_CIRCLE_DIA:.2f} mm | Inner Head Meat = {inner_head_meat:.2f} mm "
-            f"| Root-to-Pilot Wall = {root_wall_actual:.2f} mm (>= {MIN_ROOT_WALL_MM:.2f} mm min) "
-            f"| 3x M2 Pilot = {M2_PILOT_DIA:.2f} mm (60% thread)"
+            f"  Midpoint Bolted Mode: BCD = {bcd_mm:.2f} mm (r_in={r_inner_lim:.2f} mm .. r_out={r_outer_lim:.2f} mm) "
+            f"| Inner Head Edge = {bolt_circle_r - M2_FLATHEAD_HEAD_DIA * 0.5:.2f} mm (vs Flange ID R={r_inner_lim:.2f} mm) "
+            f"| Root-to-Pilot Wall = {root_wall_actual:.2f} mm | 3x M2 Pilot = {M2_PILOT_DIA:.2f} mm (60% thread)"
         )
     else:
         print(
-            f"  Glue-Mount Boss Mode: Root-to-Pilot Wall = {root_wall_actual:.2f} mm (< {MIN_ROOT_WALL_MM:.2f} mm min "
-            f"at {FLANGE_BOLT_CIRCLE_DIA:.2f} mm BCD) | Boss OD = {boss_od:.2f} mm, Height = {boss_height:.2f} mm"
+            f"  Glue-Mount Boss Mode: Radial span ({r_outer_lim - r_inner_lim:.2f} mm) < {MIN_BOLT_RADIAL_SPAN_MM:.2f} mm min "
+            f"between Flange ID R={r_inner_lim:.2f} mm and Root Limit R={r_outer_lim:.2f} mm "
+            f"| Boss OD = {boss_od:.2f} mm, Height = {boss_height:.2f} mm"
         )
 
     return p_obj, f_obj
 
 
-res = build_htd3m_pulley_and_flange(TEETH, BORE_DIA, BELT_WIDTH)
+res = build_htd3m_pulley_and_flange(TEETH, BORE_DIA, BELT_WIDTH, use_d_shaft=D_SHAFT_BORE)
 if res is not None:
     doc.recompute()
 
@@ -489,5 +609,3 @@ if App.GuiUp:
         Gui.SendMsgToActiveView("ViewFit")
     except Exception:
         pass
-
-
